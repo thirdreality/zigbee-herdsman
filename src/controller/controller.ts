@@ -361,6 +361,15 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
     public async addInstallCode(installCode: string): Promise<void> {
         // will throw if code cannot be parsed
         const [ieeeAddr, keyStr] = parseInstallCode(installCode);
+
+        if (this.options.serialPort.adapter === "blz") {
+            if (!/^[0-9a-f]{36}$/i.test(keyStr)) {
+                throw new Error("BLZ requires a 16-byte install code with a valid 2-byte CRC");
+            }
+            await this.adapter.addInstallCode(ieeeAddr, Buffer.from(keyStr, "hex"), false);
+            return;
+        }
+
         // biome-ignore lint/style/noNonNullAssertion: valid from above parsing
         const key = Buffer.from(keyStr.match(/.{1,2}/g)!.map((d) => Number.parseInt(d, 16)));
         // will throw if code cannot be fixed and is invalid
@@ -391,7 +400,9 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
             assert(time <= 254, "Cannot permit join for more than 254 seconds.");
 
             await this.adapter.permitJoin(time, device?.networkAddress);
-            await this.#greenPower.permitJoin(time, device?.networkAddress);
+            if (this.options.serialPort.adapter !== "blz") {
+                await this.#greenPower.permitJoin(time, device?.networkAddress);
+            }
 
             const timeMs = time * 1000;
             this.permitJoinEnd = Date.now() + timeMs;
@@ -967,6 +978,9 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
 
                 const ieeeAddr = GreenPower.sourceIdToIeeeAddress(frame.payload.srcID);
                 device = Device.byIeeeAddr(ieeeAddr);
+                if (!device && this.options.serialPort.adapter === "blz") {
+                    return;
+                }
                 frame = await this.#greenPower.processCommand(payload, frame, device?.gpSecurityKey ? Buffer.from(device.gpSecurityKey) : undefined);
 
                 // lookup encapsulated gpDevice for further processing (re-fetch, may have been created by above call)

@@ -460,7 +460,9 @@ export class Blz extends EventEmitter {
   private makeFrame(name: string, params: ParamsDesc | undefined): Buffer {
     const frmData = new BLZFrameData(name, true, params);
 
-    logger.debug(() => `==> ${JSON.stringify(frmData)}`, NS);
+    if (!FRAMES[name].sensitive) {
+      logger.debug(() => `==> ${JSON.stringify(frmData)}`, NS);
+    }
     return frmData.serialize();
   }
 
@@ -468,7 +470,8 @@ export class Blz extends EventEmitter {
     name: string,
     params?: ParamsDesc,
   ): Promise<BLZFrameData> {
-    logger.debug(() => `==> ${name}: ${JSON.stringify(params)}`, NS);
+    const { ID: frameId, sensitive } = FRAMES[name];
+    logger.debug(() => `==> ${name}: ${sensitive ? "[redacted]" : JSON.stringify(params)}`, NS);
 
     if (!this.serialDriver.isInitialized()) {
       throw new Error("Connection not initialized");
@@ -479,7 +482,7 @@ export class Blz extends EventEmitter {
         const data = this.makeFrame(name, params);
         const waiter = this.waitFor(name);
         try {
-          await this.serialDriver.sendDATA(data, FRAMES[name].ID);
+          await this.serialDriver.sendDATA(data, frameId);
 
           // Don't wait for response if this is a reset command
           if (name !== "reset") {
@@ -491,7 +494,7 @@ export class Blz extends EventEmitter {
           }
         } catch {
           this.waitress.remove(waiter.ID);
-          throw new Error(`Failure send ${name}:` + JSON.stringify(data));
+          throw new Error(`Failure send ${name}: ${sensitive ? "[redacted]" : JSON.stringify(data)}`);
         }
       },
     );

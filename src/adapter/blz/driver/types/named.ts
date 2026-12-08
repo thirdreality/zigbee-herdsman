@@ -92,6 +92,7 @@ export class BlzValueId extends basic.uint8_t {
     static BLZ_VALUE_ID_TRUST_CENTER_ADDRESS = 0x0F;
     // MAC address of NCP
     static BLZ_VALUE_ID_MAC_ADDRESS = 0x20;
+    static BLZ_VALUE_ID_INSTALL_CODE_VERSION = 0x22;
 }
 
 export class BlzStatus extends basic.uint8_t {
@@ -99,6 +100,8 @@ export class BlzStatus extends basic.uint8_t {
     static SUCCESS = 0x00;
     // TODO: General error.
     static GENERAL_ERROR = 0x01;
+    static UNSUPPORTED_FRAME = 0x31;
+    static LINK_KEY_IN_USE = 0x3a;
 }
 
 export class BlzNodeType extends basic.uint8_t {

@@ -1,7 +1,8 @@
 import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
 import { BLZAdapter } from "../../../../src/adapter/blz/adapter/blzAdapter";
+import { BLZFrameData } from "../../../../src/adapter/blz/driver/blz";
 import { Driver } from "../../../../src/adapter/blz/driver/driver";
-import { BlzStatus } from "../../../../src/adapter/blz/driver/types/named";
+import { BlzStatus, BlzValueId } from "../../../../src/adapter/blz/driver/types/named";
 import { BlzApsFrame } from "../../../../src/adapter/blz/driver/types/struct";
 import {
   AdapterOptions,
@@ -34,6 +35,7 @@ describe("BLZ Adapter", () => {
       nwkUpdateId: number;
     };
     blz: {
+      execCommand: ReturnType<typeof vi.fn>;
       isInitialized: ReturnType<typeof vi.fn>;
       leaveNetwork: ReturnType<typeof vi.fn>;
       formNetwork: ReturnType<typeof vi.fn>;
@@ -87,6 +89,7 @@ describe("BLZ Adapter", () => {
         nwkUpdateId: 0,
       },
       blz: {
+        execCommand: vi.fn(),
         isInitialized: vi.fn(),
         leaveNetwork: vi.fn(),
         formNetwork: vi.fn(),
@@ -129,9 +132,41 @@ describe("BLZ Adapter", () => {
     });
   });
 
+  describe("Install Code commissioning", () => {
+    const ieeeAddress = "0x54ef44100006e7df";
+    const installCode = Buffer.from("3313a005e177a647fc7925620ab207c4bef5", "hex");
+
+    it("should keep joining closed on firmware without Install Code enforcement", async () => {
+      driverMock.blz.execCommand.mockResolvedValue({ status: BlzStatus.UNSUPPORTED_FRAME, value: Buffer.alloc(0) });
+
+      await expect(adapter.permitJoin(60)).rejects.toThrow("BL702 firmware does not support install-code-only joining");
+      expect(driverMock.permitJoining).not.toHaveBeenCalled();
+    });
+
+    it("should serialize the IEEE address little-endian and preserve the Install Code bytes", async () => {
+      driverMock.blz.execCommand.mockResolvedValue({ status: BlzStatus.SUCCESS });
+
+      await adapter.addInstallCode(ieeeAddress, installCode, false);
+
+      const [name, payload] = driverMock.blz.execCommand.mock.calls[0];
+      const frame = new BLZFrameData(name, true, payload);
+      expect(frame.id).toBe(0x0060);
+      expect(frame.serialize()).toEqual(Buffer.concat([Buffer.from("dfe706001044ef54", "hex"), installCode]));
+    });
+
+    it("should reject an invalid Install Code CRC before sending to firmware", async () => {
+      const invalidCode = Buffer.from(installCode);
+      invalidCode[invalidCode.length - 1] ^= 1;
+
+      await expect(adapter.addInstallCode(ieeeAddress, invalidCode, false)).rejects.toThrow("valid 2-byte CRC");
+      expect(driverMock.blz.execCommand).not.toHaveBeenCalled();
+    });
+  });
+
   describe("Network operations", () => {
     it("should permit joining on coordinator", async () => {
       driverMock.blz.isInitialized.mockReturnValue(true);
+      driverMock.blz.execCommand.mockResolvedValue({ status: BlzStatus.SUCCESS, value: Buffer.from([1]) });
       driverMock.permitJoining.mockResolvedValue({ status: BlzStatus.SUCCESS });
       driverMock.brequest.mockResolvedValue(true);
       driverMock.makeApsFrame.mockImplementation(() => {
@@ -147,6 +182,9 @@ describe("BLZ Adapter", () => {
       });
 
       await adapter.permitJoin(60);
+      expect(driverMock.blz.execCommand).toHaveBeenCalledWith("getValue", {
+        valueId: BlzValueId.BLZ_VALUE_ID_INSTALL_CODE_VERSION,
+      });
       expect(driverMock.permitJoining).toHaveBeenCalledWith(60);
     }, 60000);
 
@@ -326,9 +364,6 @@ describe("BLZ Adapter", () => {
   describe("Error handling", () => {
     it("should handle unsupported operations", async () => {
       await expect(adapter.reset("soft")).rejects.toThrow("Not supported");
-      await expect(
-        adapter.addInstallCode("0x0102030405060708", Buffer.from([])),
-      ).rejects.toThrow("Not supported");
       await expect(adapter.restoreChannelInterPAN()).rejects.toThrow(
         "Not supported",
       );

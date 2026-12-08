@@ -20,6 +20,7 @@ export interface BLZFrameDesc {
   ID: number;
   request?: ParamsDesc;
   response?: ParamsDesc;
+  sensitive?: boolean;
   minV?: number;
   maxV?: number;
 }
@@ -299,6 +300,17 @@ export const FRAMES: { [key: string]: BLZFrameDesc } = {
     request: {
       eui64: uint64_t,
       uniqueTcLinkKey: Fixed16Bytes,
+    },
+    response: {
+      status: BlzStatus,
+    },
+  },
+  addInstallCode: {
+    ID: 0x0060,
+    sensitive: true,
+    request: {
+      eui64: BlzEUI64,
+      installCode: Bytes,
     },
     response: {
       status: BlzStatus,

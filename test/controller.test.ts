@@ -2078,6 +2078,14 @@ describe("Controller", () => {
         );
     });
 
+    it("Rejects BLZ Install Code without a CRC", async () => {
+        const blzController = new Controller({...options, serialPort: {...options.serialPort, adapter: "blz"}});
+        const code = "54EF44100006E7DF|3313A005E177A647FC7925620AB207C4";
+
+        await expect(blzController.addInstallCode(code)).rejects.toThrow("valid 2-byte CRC");
+        expect(mockAddInstallCode).not.toHaveBeenCalled();
+    });
+
     it("Add install code invalid", async () => {
         await controller.start();
 

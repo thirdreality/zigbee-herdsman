@@ -1,7 +1,9 @@
-import {describe, expect, it, beforeEach} from 'vitest';
+import {describe, expect, it, beforeEach, vi} from 'vitest';
+import {FRAMES} from '../../../../src/adapter/blz/driver/commands';
 import {Writer} from '../../../../src/adapter/blz/driver/writer';
 import * as consts from '../../../../src/adapter/blz/driver/consts';
 import crc16ccitt from '../../../../src/adapter/blz/driver/utils/crc16ccitt';
+import {logger} from '../../../../src/utils/logger';
 
 describe('BLZ Writer', () => {
     let writer: Writer;
@@ -112,6 +114,23 @@ describe('BLZ Writer', () => {
     });
 
     describe('sendData', () => {
+        it('should redact Install Code frames in UART logs', async () => {
+            const payload = Buffer.alloc(26, 0x5a);
+            const debug = vi.spyOn(logger, 'debug');
+
+            try {
+                const outputPromise = getWriterOutput(writer);
+                writer.sendData(payload, 0, 0, FRAMES.addInstallCode.ID);
+
+                expect(extractFrameContent(await outputPromise).subarray(4, -2)).toEqual(payload);
+                expect(debug).toHaveBeenCalledOnce();
+                const [message] = debug.mock.calls[0];
+                expect(typeof message === 'function' ? message() : message).toBe('--> [redacted]');
+            } finally {
+                debug.mockRestore();
+            }
+        });
+
         it('should create DATA frame with payload', async () => {
             const data = Buffer.from([0x01, 0x02, 0x03]);
             const seq = 1;

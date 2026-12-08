@@ -2,14 +2,15 @@
 
 import * as stream from 'stream';
 import { logger } from '../../../utils/logger';
+import { FRAMES } from './commands';
 import * as consts from './consts';
 import { crc16ccitt } from './utils';
 
 const NS = 'zh:blz:uart';
 
 export class Writer extends stream.Readable {
-    public writeBuffer(buffer: Buffer): void {
-        logger.debug(`--> [${buffer.toString('hex')}]`, NS);
+    public writeBuffer(buffer: Buffer, sensitive = false): void {
+        logger.debug(() => `--> [${sensitive ? 'redacted' : buffer.toString('hex')}]`, NS);
         this.push(buffer);
     }
 
@@ -31,7 +32,7 @@ export class Writer extends stream.Readable {
     ): void {
         const control = this.makeControlByte(isDebug, isRetransmission);
         const frame = this.makeFrame(control, seq, ackSeq, frameId, data);
-        this.writeBuffer(frame);
+        this.writeBuffer(frame, frameId === FRAMES.addInstallCode.ID);
     }
 
     public sendReset(seq: number, 

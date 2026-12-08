@@ -20,7 +20,7 @@ import {
   StartResult,
 } from "../../tstype";
 import { Driver, BlzIncomingMessage } from "../driver";
-import { BlzEUI64, BlzStatus } from "../driver/types";
+import { BlzEUI64, BlzStatus, BlzValueId } from "../driver/types";
 
 const NS = "zh:blz";
 
@@ -171,7 +171,14 @@ export class BLZAdapter extends Adapter {
     seconds: number,
     networkAddress?: number,
   ): Promise<void> {
-    if (!this.driver.blz.isInitialized()) {
+    if (seconds > 0) {
+      const result = await this.driver.blz.execCommand("getValue", {
+        valueId: BlzValueId.BLZ_VALUE_ID_INSTALL_CODE_VERSION,
+      });
+      if (result.status !== BlzStatus.SUCCESS || result.value?.length !== 1 || result.value[0] !== 1) {
+        throw new Error("BL702 firmware does not support install-code-only joining");
+      }
+    } else if (!this.driver.blz.isInitialized()) {
       return;
     }
 
@@ -240,8 +247,27 @@ export class BLZAdapter extends Adapter {
     };
   }
 
-  public async addInstallCode(ieeeAddress: string, key: Buffer): Promise<void> {
-    throw new Error("Not supported");
+  public async addInstallCode(ieeeAddress: string, key: Buffer, hashed: boolean): Promise<void> {
+    if (!/^0x[0-9a-f]{16}$/i.test(ieeeAddress)) {
+      throw new Error("Invalid IEEE address for install code");
+    }
+    if (hashed || key.length !== 18 || ZSpec.Utils.crc16X25(key.subarray(0, 16)) !== key.readUInt16LE(16)) {
+      throw new Error("BLZ requires a 16-byte install code with a valid 2-byte CRC");
+    }
+
+    const result = await this.driver.blz.execCommand("addInstallCode", {
+      eui64: new BlzEUI64(ieeeAddress.toLowerCase()),
+      installCode: key,
+    });
+    if (result.status === BlzStatus.UNSUPPORTED_FRAME) {
+      throw new Error("BL702 firmware does not support install code registration");
+    }
+    if (result.status === BlzStatus.LINK_KEY_IN_USE) {
+      throw new Error(`Trust Center link key for ${ieeeAddress} is already in use`);
+    }
+    if (result.status !== BlzStatus.SUCCESS) {
+      throw new Error(`BL702 rejected the install code for ${ieeeAddress} (status ${result.status})`);
+    }
   }
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
