@@ -405,11 +405,20 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
         }
     }
 
-    public async permitJoin(time: number, device?: Device): Promise<void> {
-        clearTimeout(this.permitJoinTimer);
-        this.permitJoinTimer = undefined;
-        this.permitJoinEnd = undefined;
+    public async standardJoin(seconds: number): Promise<void> {
+        if (this.options.serialPort.adapter !== "blz" || !this.adapter.standardJoin) {
+            throw new Error("Standard joining requires BLZ");
+        }
+        if (!Number.isInteger(seconds) || seconds < 0 || seconds > 180) {
+            throw new Error("Standard joining requires 0 to 180 seconds");
+        }
+        // The dedicated firmware command both sets policy and broadcasts permit-join.
+        // A regular permit-join here would cancel the standard joining policy.
+        await this.adapter.standardJoin(seconds);
+        this.updatePermitJoinTimer(seconds);
+    }
 
+    public async permitJoin(time: number, device?: Device): Promise<void> {
         if (time > 0) {
             // never permit more than uint8, and never permit 255 that is often equal to "forever"
             assert(time <= 254, "Cannot permit join for more than 254 seconds.");
@@ -418,23 +427,24 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
             if (this.options.serialPort.adapter !== "blz") {
                 await this.#greenPower.permitJoin(time, device?.networkAddress);
             }
-
-            const timeMs = time * 1000;
-            this.permitJoinEnd = Date.now() + timeMs;
-            this.permitJoinTimer = setTimeout((): void => {
-                this.emit("permitJoinChanged", {permitted: false});
-
-                this.permitJoinTimer = undefined;
-                this.permitJoinEnd = undefined;
-            }, timeMs);
-
-            this.emit("permitJoinChanged", {permitted: true, time});
         } else {
             logger.debug("Disable joining", NS);
-
             await this.#greenPower.permitJoin(0);
             await this.adapter.permitJoin(0);
+        }
+        this.updatePermitJoinTimer(time);
+    }
 
+    private updatePermitJoinTimer(time: number): void {
+        clearTimeout(this.permitJoinTimer);
+        if (time > 0) {
+            const timeMs = time * 1000;
+            this.permitJoinEnd = Date.now() + timeMs;
+            this.permitJoinTimer = setTimeout((): void => this.updatePermitJoinTimer(0), timeMs);
+            this.emit("permitJoinChanged", {permitted: true, time});
+        } else {
+            this.permitJoinTimer = undefined;
+            this.permitJoinEnd = undefined;
             this.emit("permitJoinChanged", {permitted: false});
         }
     }

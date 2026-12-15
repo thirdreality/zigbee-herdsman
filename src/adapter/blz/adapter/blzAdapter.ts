@@ -247,6 +247,19 @@ export class BLZAdapter extends Adapter {
     };
   }
 
+  public async standardJoin(seconds: number): Promise<void> {
+    if (!Number.isInteger(seconds) || seconds < 0 || seconds > 180) {
+      throw new Error("Standard joining requires 0 to 180 seconds");
+    }
+    const result = await this.driver.blz.execCommand("standardJoin", {duration: seconds});
+    if (result.status === BlzStatus.UNSUPPORTED_FRAME) {
+      throw new Error("Standard joining is unsupported by this BL702 firmware");
+    }
+    if (result.status !== BlzStatus.SUCCESS) {
+      throw new Error(`BL702 rejected standard joining (status ${result.status})`);
+    }
+  }
+
   public async removeInstallCode(ieeeAddress: string): Promise<void> {
     if (!/^0x[0-9a-f]{16}$/i.test(ieeeAddress)) {
       throw new Error("Invalid IEEE address for install code removal");
