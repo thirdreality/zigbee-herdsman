@@ -51,6 +51,7 @@ export interface ControllerEventMap {
     deviceAnnounce: [data: Events.DeviceAnnouncePayload];
     deviceNetworkAddressChanged: [data: Events.DeviceNetworkAddressChangedPayload];
     deviceLeave: [data: Events.DeviceLeavePayload];
+    installCodeInvalidated: [ieeeAddr: string];
     permitJoinChanged: [data: Events.PermitJoinChangedPayload];
     lastSeenChanged: [data: Events.LastSeenChangedPayload];
 }
@@ -358,7 +359,18 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
         );
     }
 
-    public async addInstallCode(installCode: string): Promise<void> {
+    public async removeInstallCode(ieeeAddr: string): Promise<void> {
+        if (this.options.serialPort.adapter !== "blz" || !this.adapter.removeInstallCode) {
+            throw new Error("Install Code removal requires BLZ");
+        }
+        const address = ieeeAddr.toLowerCase();
+        if (this.getDeviceByIeeeAddr(address)) {
+            throw new Error(`Remove device ${address} before clearing its link key`);
+        }
+        await this.adapter.removeInstallCode(address);
+    }
+
+    public async addInstallCode(installCode: string, forceReplace = false): Promise<void> {
         // will throw if code cannot be parsed
         const [ieeeAddr, keyStr] = parseInstallCode(installCode);
 
@@ -366,7 +378,10 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
             if (!/^[0-9a-f]{36}$/i.test(keyStr)) {
                 throw new Error("BLZ requires a 16-byte install code with a valid 2-byte CRC");
             }
-            await this.adapter.addInstallCode(ieeeAddr, Buffer.from(keyStr, "hex"), false);
+            if (forceReplace && this.getDeviceByIeeeAddr(ieeeAddr)) {
+                throw new Error(`Cannot replace a link key for known device ${ieeeAddr}`);
+            }
+            await this.adapter.addInstallCode(ieeeAddr, Buffer.from(keyStr, "hex"), false, forceReplace);
             return;
         }
 
@@ -736,6 +751,10 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
 
     private onDeviceLeave(payload: AdapterEvents.DeviceLeavePayload): void {
         logger.debug(`Device leave '${payload.ieeeAddr}'`, NS);
+        // BL702 erases the APS key before notifying us, even for an already deleted device.
+        if (this.options.serialPort.adapter === "blz" && payload.ieeeAddr) {
+            this.emit("installCodeInvalidated", payload.ieeeAddr.toLowerCase());
+        }
 
         // XXX: seems type is not properly detected?
         // biome-ignore lint/style/noNonNullAssertion: ignored using `--suppress`

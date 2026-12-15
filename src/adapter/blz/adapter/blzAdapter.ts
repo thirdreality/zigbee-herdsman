@@ -175,7 +175,7 @@ export class BLZAdapter extends Adapter {
       const result = await this.driver.blz.execCommand("getValue", {
         valueId: BlzValueId.BLZ_VALUE_ID_INSTALL_CODE_VERSION,
       });
-      if (result.status !== BlzStatus.SUCCESS || result.value?.length !== 1 || result.value[0] !== 1) {
+      if (result.status !== BlzStatus.SUCCESS || result.value?.length !== 1 || ![1, 2].includes(result.value[0])) {
         throw new Error("BL702 firmware does not support install-code-only joining");
       }
     } else if (!this.driver.blz.isInitialized()) {
@@ -247,7 +247,19 @@ export class BLZAdapter extends Adapter {
     };
   }
 
-  public async addInstallCode(ieeeAddress: string, key: Buffer, hashed: boolean): Promise<void> {
+  public async removeInstallCode(ieeeAddress: string): Promise<void> {
+    if (!/^0x[0-9a-f]{16}$/i.test(ieeeAddress)) {
+      throw new Error("Invalid IEEE address for install code removal");
+    }
+    const result = await this.driver.blz.execCommand("removeInstallCode", {
+      eui64: new BlzEUI64(ieeeAddress.toLowerCase()),
+    });
+    if (result.status !== BlzStatus.SUCCESS) {
+      throw new Error(`BL702 failed to remove link key for ${ieeeAddress} (status ${result.status}, requires firmware v4+)`);
+    }
+  }
+
+  public async addInstallCode(ieeeAddress: string, key: Buffer, hashed: boolean, forceReplace = false): Promise<void> {
     if (!/^0x[0-9a-f]{16}$/i.test(ieeeAddress)) {
       throw new Error("Invalid IEEE address for install code");
     }
@@ -257,13 +269,13 @@ export class BLZAdapter extends Adapter {
 
     const result = await this.driver.blz.execCommand("addInstallCode", {
       eui64: new BlzEUI64(ieeeAddress.toLowerCase()),
-      installCode: key,
+      installCode: forceReplace ? Buffer.concat([key, Buffer.from([1])]) : key,
     });
     if (result.status === BlzStatus.UNSUPPORTED_FRAME) {
       throw new Error("BL702 firmware does not support install code registration");
     }
     if (result.status === BlzStatus.LINK_KEY_IN_USE) {
-      throw new Error(`Trust Center link key for ${ieeeAddress} is already in use`);
+      throw Object.assign(new Error(`Trust Center link key for ${ieeeAddress} is already in use`), {code: "LINK_KEY_IN_USE"});
     }
     if (result.status !== BlzStatus.SUCCESS) {
       throw new Error(`BL702 rejected the install code for ${ieeeAddress} (status ${result.status})`);

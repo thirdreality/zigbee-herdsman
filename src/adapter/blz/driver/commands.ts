@@ -317,6 +317,12 @@ export const FRAMES: { [key: string]: BLZFrameDesc } = {
     },
   },
 
+  removeInstallCode: {
+    ID: 0x0061,
+    request: {eui64: BlzEUI64},
+    response: {status: BlzStatus},
+  },
+
   // APS Data Frames
   sendApsData: {
     ID: 0x0080,
