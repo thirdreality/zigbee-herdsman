@@ -32,7 +32,7 @@ export class Writer extends stream.Readable {
     ): void {
         const control = this.makeControlByte(isDebug, isRetransmission);
         const frame = this.makeFrame(control, seq, ackSeq, frameId, data);
-        this.writeBuffer(frame, frameId === FRAMES.addInstallCode.ID);
+        this.writeBuffer(frame, frameId === FRAMES.addInstallCode.ID || frameId === FRAMES.armInstallCode.ID);
     }
 
     public sendReset(seq: number, 

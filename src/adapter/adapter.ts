@@ -157,6 +157,8 @@ export abstract class Adapter extends events.EventEmitter<AdapterEventMap> {
 
     public abstract addInstallCode(ieeeAddress: string, key: Buffer, hashed: boolean, forceReplace?: boolean): Promise<void>;
 
+    public armInstallCode?(ieeeAddress: string, key: Buffer): Promise<void>;
+
     public standardJoin?(seconds: number): Promise<void>;
 
     public removeInstallCode?(ieeeAddress: string): Promise<void>;

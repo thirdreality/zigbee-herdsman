@@ -394,7 +394,7 @@ export class Driver extends EventEmitter {
 
         if (
           frame.profileId == Zdo.ZDO_PROFILE_ID &&
-          frame.clusterId >= 0x8000 /* response only */
+          (frame.clusterId >= 0x8000 || frame.clusterId === Zdo.ClusterId.END_DEVICE_ANNOUNCE)
         ) {
           const zdoResponse = Zdo.Buffalo.readResponse(
             true,
@@ -426,7 +426,7 @@ export class Driver extends EventEmitter {
                 zdoResponse,
               });
             }
-          } else {
+          } else if (frame.clusterId !== Zdo.ClusterId.END_DEVICE_ANNOUNCE) {
             this.waitress.resolve({
               address: frame.srcShortAddr,
               payload: frame.message,
@@ -486,7 +486,7 @@ export class Driver extends EventEmitter {
             `Device joined callback received: status=${frame.status}`,
             NS,
           );
-          this.handleNodeJoined(frame.nodeId, frame.eui64);
+          this.handleNodeJoined(frame.nodeId, frame.eui64, frame.status === 0);
         }
         break;
       }
@@ -525,12 +525,12 @@ export class Driver extends EventEmitter {
     return ieee.replace(/^0x/i, "").toLowerCase();
   }
 
-  public handleNodeJoined(nwk: number, ieee: number): void {
+  public handleNodeJoined(nwk: number, ieee: number, fresh = false): void {
     const ieeeAddr = ieee.toString(16).padStart(16, "0");
     const ieeeAddrFull = `0x${ieeeAddr}`;
     logger.debug(`deviceJoined, 0x${nwk.toString(16)}, ${ieeeAddrFull}`, NS);
     this.eui64ToNodeId.set(this.normalizeIeee(ieeeAddr), nwk);
-    this.emit("deviceJoined", nwk, ieeeAddrFull);
+    this.emit("deviceJoined", nwk, ieeeAddrFull, fresh);
   }
 
   public handleNodeLeft(nwk: number, ieeeAddr: string): void {

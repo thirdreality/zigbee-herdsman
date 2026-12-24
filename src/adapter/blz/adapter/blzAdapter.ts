@@ -79,7 +79,7 @@ export class BLZAdapter extends Adapter {
     logger.debug(() => `processMessage: ${JSON.stringify(frame)}`, NS);
 
     if (frame.apsFrame.profileId === Zdo.ZDO_PROFILE_ID) {
-      if (frame.apsFrame.clusterId >= 0x8000 /* response only */) {
+      if (frame.apsFrame.clusterId >= 0x8000 || frame.apsFrame.clusterId === Zdo.ClusterId.END_DEVICE_ANNOUNCE) {
         if (frame.zdoResponse) {
           this.emit("zdoResponse", frame.apsFrame.clusterId, frame.zdoResponse);
         }
@@ -112,7 +112,9 @@ export class BLZAdapter extends Adapter {
     }
   }
 
-  private async handleDeviceJoin(nwk: number, ieee: BlzEUI64): Promise<void> {
+  private readonly recovery = new Set<string>();
+
+  private async handleDeviceJoin(nwk: number, ieee: BlzEUI64, fresh = false): Promise<void> {
     // Driver emits ieee as "0x" prefixed string, use as-is
     const ieeeAddr = ieee.toString().startsWith("0x")
       ? ieee.toString()
@@ -120,6 +122,7 @@ export class BLZAdapter extends Adapter {
     logger.debug(() => `Device join request received: ${nwk} ${ieeeAddr}`, NS);
 
     this.emit("deviceJoined", {
+      recommission: fresh && this.recovery.has(ieeeAddr.toLowerCase()),
       networkAddress: nwk,
       ieeeAddr,
     });
@@ -135,6 +138,7 @@ export class BLZAdapter extends Adapter {
     );
 
     this.emit("deviceLeave", {
+      preserveBinding: this.recovery.has(ieeeAddr.toLowerCase()),
       networkAddress: nwk,
       ieeeAddr,
     });
@@ -260,10 +264,23 @@ export class BLZAdapter extends Adapter {
     }
   }
 
+  public async armInstallCode(address: string, key: Buffer): Promise<void> {
+    if (!/^0x[0-9a-f]{16}$/i.test(address) || key.length !== 18 || ZSpec.Utils.crc16X25(key.subarray(0, 16)) !== key.readUInt16LE(16)) {
+      throw new Error("Invalid recovery Install Code");
+    }
+    const result = await this.driver.blz.execCommand("armInstallCode", {
+      eui64: new BlzEUI64(address.toLowerCase()),
+      installCode: key,
+    });
+    if (result.status !== BlzStatus.SUCCESS) throw new Error(`BL702 rejected recovery for ${address} (status ${result.status})`);
+    this.recovery.add(address.toLowerCase());
+  }
+
   public async removeInstallCode(ieeeAddress: string): Promise<void> {
     if (!/^0x[0-9a-f]{16}$/i.test(ieeeAddress)) {
       throw new Error("Invalid IEEE address for install code removal");
     }
+    this.recovery.delete(ieeeAddress.toLowerCase());
     const result = await this.driver.blz.execCommand("removeInstallCode", {
       eui64: new BlzEUI64(ieeeAddress.toLowerCase()),
     });

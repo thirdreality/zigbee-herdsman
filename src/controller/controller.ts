@@ -68,6 +68,7 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
 
     private permitJoinTimer: NodeJS.Timeout | undefined;
     private permitJoinEnd?: number;
+    private readonly recoveryAnnouncements = new Map<string, {networkAddress: number; deadline: number}>();
     private backupTimer: NodeJS.Timeout | undefined;
     private databaseSaveTimer: NodeJS.Timeout | undefined;
     private stopping: boolean;
@@ -367,7 +368,16 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
         if (this.getDeviceByIeeeAddr(address)) {
             throw new Error(`Remove device ${address} before clearing its link key`);
         }
+        this.recoveryAnnouncements.delete(address);
         await this.adapter.removeInstallCode(address);
+    }
+
+    /** Restore the volatile commissioning credential without replacing an active link key. */
+    public async armInstallCode(installCode: string): Promise<void> {
+        if (!this.adapter.armInstallCode) throw new Error("Install Code recovery requires BLZ");
+        const [address, key] = parseInstallCode(installCode);
+        if (!/^[0-9a-f]{36}$/i.test(key)) throw new Error("Invalid recovery Install Code");
+        await this.adapter.armInstallCode(address, Buffer.from(key, "hex"));
     }
 
     public async addInstallCode(installCode: string, forceReplace = false): Promise<void> {
@@ -756,6 +766,11 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
         device.implicitCheckin();
         this.checkDeviceNetworkAddress(device, payload.eui64, payload.nwkAddress);
         device.resetTransient(false);
+        const recovery = this.recoveryAnnouncements.get(payload.eui64);
+        if (recovery && recovery.networkAddress === payload.nwkAddress) {
+            this.recoveryAnnouncements.delete(payload.eui64);
+            if (performance.now() <= recovery.deadline) this.selfAndDeviceEmit(device, "deviceJoined", {device});
+        }
         this.selfAndDeviceEmit(device, "deviceAnnounce", {device});
     }
 
@@ -763,6 +778,7 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
         logger.debug(`Device leave '${payload.ieeeAddr}'`, NS);
         // BL702 erases the APS key before notifying us, even for an already deleted device.
         if (this.options.serialPort.adapter === "blz" && payload.ieeeAddr) {
+            this.recoveryAnnouncements.delete(payload.ieeeAddr);
             this.emit("installCodeInvalidated", payload.ieeeAddr.toLowerCase());
         }
 
@@ -775,8 +791,12 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
             return;
         }
 
-        logger.debug(`Removing device from database '${device.ieeeAddr}'`, NS);
-        device.removeFromDatabase();
+        // A passive leave must not make an authorized, offline child disappear
+        // from the administrator's list. Explicit removal still deletes it.
+        if (!("preserveBinding" in payload && payload.preserveBinding)) {
+            logger.debug(`Removing device from database '${device.ieeeAddr}'`, NS);
+            device.removeFromDatabase();
+        }
 
         this.selfAndDeviceEmit(device, "deviceLeave", {ieeeAddr: device.ieeeAddr});
     }
@@ -914,6 +934,11 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
             device.undelete();
             device.resetTransient(true);
             this.selfAndDeviceEmit(device, "deviceJoined", {device});
+        } else if (payload.recommission && device.interviewState === InterviewState.Successful) {
+            // ZB_EVT_AUTH precedes key transport. Wait for the network announcement
+            // before changing the existing address, last-seen or configured state.
+            this.recoveryAnnouncements.set(payload.ieeeAddr, {networkAddress: payload.networkAddress, deadline: performance.now() + 60000});
+            return;
         }
 
         if (device.networkAddress !== payload.networkAddress) {

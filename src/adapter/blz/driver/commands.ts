@@ -317,6 +317,12 @@ export const FRAMES: { [key: string]: BLZFrameDesc } = {
     },
   },
 
+  armInstallCode: {
+    ID: 0x0063,
+    sensitive: true,
+    request: {eui64: BlzEUI64, installCode: Bytes},
+    response: {status: BlzStatus},
+  },
   standardJoin: {
     ID: 0x0062,
     request: {duration: uint8_t},
